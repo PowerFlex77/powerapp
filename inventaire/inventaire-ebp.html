@@ -431,6 +431,9 @@
     render();
   }
   function undo() {
+    const last = history[history.length - 1];
+    if (!last) return;
+    if (!window.confirm('Annuler le dernier scan : ' + last.code + ' (' + last.qty + ' en ' + (last.zone === 'cam' ? 'camion' : 'dépôt') + ') ?')) return;
     const h = history.pop();
     if (!h) return;
     const ex = scans.find(s => s.code === h.code);
@@ -522,6 +525,10 @@
     const n = Math.max(0, parseInt(v, 10) || 0);
     const ex = scans.find(s => s.code === code);
     if (!ex) return;
+    const old = ex[z] || 0;
+    if (n === old) return render();
+    const label = z === 'cam' ? 'camion' : 'dépôt';
+    if (!window.confirm('Modifier ' + code + ' (' + label + ') : ' + old + ' → ' + n + ' ?')) return render();
     ex[z] = n;
     ex.qty = ex.dep + ex.cam;
     if (ex.qty === 0) return removeCode(code);
@@ -648,7 +655,9 @@
         const tdDel = document.createElement('td');
         const del = document.createElement('button');
         del.className = 'danger'; del.textContent = 'Supprimer';
-        del.addEventListener('click', () => removeCode(s.code));
+        del.addEventListener('click', () => {
+          if (window.confirm('Supprimer ' + s.code + ' (' + s.qty + ' au total) de la liste ?')) removeCode(s.code);
+        });
         tdDel.appendChild(del);
 
         tr.append(tdCode, tdDep, tdCam, tdTot, tdArt, tdTime, tdDel);
