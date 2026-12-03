@@ -155,8 +155,10 @@
 (function () {
   const $ = id => document.getElementById(id);
   const STORE = 'inv-ebp-v1';
+  const FILE_STORE = 'inv-ebp-file';
 
   let fileType = null;       // 'csv' | 'xlsx'
+  let lookupOnly = false;    // true = articles.csv du site (sans prix) : recherche seulement, pas d'export
   let fileBase = 'export';
   let wbOrig = null, sheetName = null;
   let rows = [];             // lignes du fichier (tableau de tableaux de texte)
@@ -365,6 +367,7 @@
     try {
       const buf = await f.arrayBuffer();
       fileBase = f.name.replace(/\.[^.]+$/, '');
+      lookupOnly = false;
       if (/\.csv$/i.test(f.name)) {
         loadCsv(buf);
       } else {
@@ -382,6 +385,7 @@
       buildIndex();
       info();
       render();
+      persistFile();
       flash('Fichier chargé. Les codes scannés seront rapprochés de la colonne code-barres.');
     } catch (err) {
       flash('Lecture impossible : ' + (err.message || err));
@@ -591,7 +595,7 @@
     if (rows.length && unmatched) t += ', ' + unmatched + ' non référencé(s)';
     $('totals').textContent = '— ' + t;
     $('undoBtn').disabled = !history.length;
-    $('exportBtn').disabled = !scans.length || !rows.length;
+    $('exportBtn').disabled = !scans.length || !rows.length || lookupOnly;
     $('status').textContent = rows.length ? 'Fichier : ' + fileBase : 'Aucun fichier chargé';
   }
 
@@ -607,6 +611,7 @@
   }
 
   function exportFile() {
+    if (lookupOnly) { flash('Pour exporter, importez le fichier complet (avec prix) dans la section 1.'); return; }
     if (!scans.length || !rows.length) { flash('Aucun scan à exporter.'); return; }
     const q = +$('qtySel').value;
     const work = rows.map(r => r.slice());
@@ -649,9 +654,60 @@
   }
   $('exportBtn').addEventListener('click', exportFile);
 
+  // ---------- mémorisation du fichier CSV sur l'appareil ----------
+  function persistFile() {
+    if (fileType !== 'csv') return;
+    try {
+      localStorage.setItem(FILE_STORE, JSON.stringify({ fileBase, encoding, bom, eol, trailing, rows }));
+    } catch (e) {
+      flash('Fichier trop volumineux pour être mémorisé : il faudra le recharger à chaque ouverture.');
+    }
+  }
+  function restoreFile() {
+    try {
+      const d = JSON.parse(localStorage.getItem(FILE_STORE) || 'null');
+      if (!d || !Array.isArray(d.rows)) return;
+      rows = d.rows;
+      lookupOnly = false;
+      fileBase = d.fileBase || 'export';
+      encoding = d.encoding || 'utf-8';
+      bom = !!d.bom;
+      eol = d.eol || '\n';
+      trailing = !!d.trailing;
+      fileType = 'csv';
+      wbOrig = null;
+      $('sheetRow').hidden = true;
+      $('hdrChk').checked = false;
+      $('excelOpts').hidden = false;
+      fillSelects(false);
+      buildIndex();
+      info();
+    } catch (e) {}
+  }
+
+  // Charge articles.csv (fichier du site, sans prix) s'il est présent dans le dossier
+  async function loadBundledArticles() {
+    try {
+      const r = await fetch('articles.csv', { cache: 'no-cache' });
+      if (!r.ok) { flash('Chargez le fichier EBP (section 1) pour voir les références.'); return; }
+      loadCsv(await r.arrayBuffer());
+      lookupOnly = true;
+      $('excelOpts').hidden = false;
+      fillSelects(false);
+      buildIndex();
+      info();
+      render();
+      flash('Références chargées. Pour exporter le fichier, importez le fichier complet (avec prix) dans la section 1.');
+    } catch (e) {
+      flash('Chargez le fichier EBP (section 1) pour voir les références.');
+    }
+  }
+
   // ---------- démarrage ----------
   load();
+  restoreFile();
   render();
+  if (!rows.length) loadBundledArticles();
   focusScanInput();
 })();
 </script>
