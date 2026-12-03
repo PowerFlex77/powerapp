@@ -121,6 +121,7 @@
   <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
     <h2 id="modalTitle">Quantité pour ce code</h2>
     <p class="code" id="modalCode"></p>
+    <p id="modalRef" style="font-size:15px;margin:0 0 12px;word-break:break-word"></p>
     <div class="row" style="margin-top:0">
       <label class="field" style="min-width:0">Quantité
         <div class="row" style="margin-top:0">
@@ -412,6 +413,14 @@
       modalResolve = resolve;
       modalOpen = true;
       $('modalCode').textContent = code;
+      const r = lookup(code);
+      const ref = $('modalRef');
+      if (!rows.length) { ref.textContent = ''; ref.className = ''; }
+      else if (r >= 0) {
+        const row = rows[r] || [];
+        ref.textContent = 'Référence : ' + norm(row[0]) + (norm(row[1]) ? ' – ' + norm(row[1]) : '');
+        ref.className = 'ok';
+      } else { ref.textContent = 'Non référencé dans le fichier'; ref.className = 'bad'; }
       const inp = $('modalQty');
       inp.value = '1';
       $('modal').hidden = false;
