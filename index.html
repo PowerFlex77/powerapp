@@ -116,7 +116,11 @@
     <p class="code" id="modalCode"></p>
     <div class="row" style="margin-top:0">
       <label class="field" style="min-width:0">Quantité
-        <input type="number" id="modalQty" min="1" value="1">
+        <div class="row" style="margin-top:0">
+          <button id="modalMinus" class="ghost" type="button">−</button>
+          <input type="number" id="modalQty" min="1" value="1" inputmode="numeric">
+          <button id="modalPlus" class="ghost" type="button">+</button>
+        </div>
       </label>
     </div>
     <div class="row" style="justify-content:flex-end;margin-top:16px">
@@ -404,9 +408,20 @@
       const inp = $('modalQty');
       inp.value = '1';
       $('modal').hidden = false;
-      setTimeout(() => { inp.focus(); inp.select(); }, 0);
+      // Pas de focus automatique sur téléphone : sinon le clavier numérique s'ouvre à chaque scan
+      if (hasFineFocus()) setTimeout(() => { inp.focus(); inp.select(); }, 0);
     });
   }
+  const hasFineFocus = () => window.matchMedia && window.matchMedia('(pointer: fine)').matches;
+  function focusScanInput() { if (hasFineFocus()) $('codeInput').focus(); }
+  $('modalMinus').addEventListener('click', () => {
+    const inp = $('modalQty');
+    inp.value = String(Math.max(1, (parseInt(inp.value, 10) || 1) - 1));
+  });
+  $('modalPlus').addEventListener('click', () => {
+    const inp = $('modalQty');
+    inp.value = String((parseInt(inp.value, 10) || 0) + 1);
+  });
   function closeModal(qty) {
     if (!modalResolve) return;
     const resolve = modalResolve;
@@ -415,7 +430,7 @@
     $('modal').hidden = true;
     lastCodeTime = Date.now();
     resolve(qty);
-    if (stream) camLoop(); else $('codeInput').focus();
+    if (stream) camLoop(); else focusScanInput();
   }
   $('modalOk').addEventListener('click', () => {
     const n = parseInt($('modalQty').value, 10);
@@ -604,7 +619,7 @@
   // ---------- démarrage ----------
   load();
   render();
-  $('codeInput').focus();
+  focusScanInput();
 })();
 </script>
 </body>
