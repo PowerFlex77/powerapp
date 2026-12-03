@@ -81,6 +81,11 @@
 <main>
   <section class="card">
     <h2>1. Fichier EBP</h2>
+    <div id="importDone" class="row" style="align-items:center;justify-content:space-between" hidden>
+      <span id="importDoneText" class="info" style="margin:0"></span>
+      <button id="changeFile" class="ghost">Changer de fichier</button>
+    </div>
+    <div id="importBody">
     <p class="info" style="margin-top:0">Chargez l'export CSV des articles (ou un fichier Excel). Les quantités comptées sont écrites dans la colonne choisie ; les autres colonnes ne changent pas. Par défaut : H = code-barres, J = quantité.</p>
     <input type="file" id="fileIn" accept=".csv,.xlsx,.xls">
     <div id="excelOpts" class="row" hidden>
@@ -98,6 +103,7 @@
       </label>
     </div>
     <p class="info" id="excelInfo"></p>
+    </div>
   </section>
 
   <section class="card">
@@ -177,6 +183,7 @@
   let index = new Map();
   let scans = [], history = [];
   let zone = 'dep';          // zone de scan courante : 'dep' (dépôt) ou 'cam' (camion)
+  let showImport = false;    // true quand l'utilisateur clique sur « Changer de fichier »
 
   // ---------- caméra ----------
   let stream = null, camLoopId = null, detector = null, zxingReader = null;
@@ -380,6 +387,7 @@
       const buf = await f.arrayBuffer();
       fileBase = f.name.replace(/\.[^.]+$/, '');
       lookupOnly = false;
+      showImport = false;
       if (/\.csv$/i.test(f.name)) {
         loadCsv(buf);
       } else {
@@ -572,8 +580,20 @@
     }
   });
 
+  // ---------- section d'import : repliée une fois le fichier complet chargé ----------
+  function updateImportView() {
+    const full = rows.length > 0 && !lookupOnly && !showImport;
+    $('importBody').hidden = full;
+    $('importDone').hidden = !full;
+    if (full) {
+      $('importDoneText').textContent = 'Fichier : ' + fileBase + ' (' + Math.max(rows.length - dataStart(), 0) + ' articles)';
+    }
+  }
+  $('changeFile').addEventListener('click', () => { showImport = true; updateImportView(); });
+
   // ---------- affichage ----------
   function render() {
+    updateImportView();
     const wrap = $('scanWrap');
     wrap.innerHTML = '';
     let unmatched = 0, total = 0, depTot = 0, camTot = 0;
