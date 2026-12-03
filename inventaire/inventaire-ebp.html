@@ -65,6 +65,10 @@
   .dialog { background:#fff; border-radius:12px; padding:18px; width:100%; max-width:360px; box-shadow:0 10px 30px rgba(0,0,0,.3); }
   .dialog .code { font-family:ui-monospace, Menlo, Consolas, monospace; font-size:18px; word-break:break-all; margin:6px 0 12px; }
   #modalQty { width:140px; font-size:22px; padding:8px; }
+  .seg { display:flex; border-radius:8px; overflow:hidden; border:1px solid #cbd5e1; }
+  .seg button { flex:1; border-radius:0; background:#fff; color:var(--ink); padding:10px; }
+  .seg button.on { background:var(--accent); color:#fff; }
+  .alert { background:#fff7ed; border:1px solid #fb923c; color:#9a3412; border-radius:8px; padding:8px 10px; font-size:14px; font-weight:600; margin:0 0 10px; }
 </style>
 </head>
 <body>
@@ -98,6 +102,10 @@
 
   <section class="card">
     <h2>2. Scanner</h2>
+    <div class="seg" style="margin-bottom:10px">
+      <button type="button" id="zoneDep" class="on">Dépôt</button>
+      <button type="button" id="zoneCam">Camion</button>
+    </div>
     <div class="row" style="margin-top:0">
       <button id="camBtn">Activer la caméra</button>
       <button id="camStopBtn" class="stop" hidden>Arrêter la caméra</button>
@@ -126,6 +134,7 @@
       <button id="undoBtn" class="ghost">Annuler le dernier scan</button>
       <button id="clearBtn" class="danger">Tout effacer</button>
       <button id="exportBtn">Télécharger le fichier mis à jour</button>
+      <button id="stripBtn" class="ghost">Créer articles.csv (sans prix)</button>
     </div>
   </section>
 </main>
@@ -135,6 +144,8 @@
     <h2 id="modalTitle">Quantité pour ce code</h2>
     <p class="code" id="modalCode"></p>
     <p id="modalRef" style="font-size:15px;margin:0 0 12px;word-break:break-word"></p>
+    <p id="modalZone" class="info" style="margin:0 0 8px"></p>
+    <p id="modalDup" class="alert" hidden></p>
     <div class="row" style="margin-top:0">
       <label class="field" style="min-width:0">Quantité
         <div class="row" style="margin-top:0">
@@ -165,6 +176,7 @@
   let encoding = 'utf-8', bom = false, eol = '\n', trailing = false;
   let index = new Map();
   let scans = [], history = [];
+  let zone = 'dep';          // zone de scan courante : 'dep' (dépôt) ou 'cam' (camion)
 
   // ---------- caméra ----------
   let stream = null, camLoopId = null, detector = null, zxingReader = null;
@@ -278,7 +290,7 @@
     try {
       const d = JSON.parse(localStorage.getItem(STORE) || 'null');
       if (d) {
-        scans = d.scans || [];
+        scans = (d.scans || []).map(s => s.dep === undefined ? { ...s, dep: s.qty || 0, cam: 0 } : s);
         history = (d.history || []).map(h => typeof h === 'string' ? { code: h, qty: 1 } : h);
       }
     } catch (e) {}
@@ -404,9 +416,9 @@
     const n = qty || 1;
     if (!code) return;
     const ex = scans.find(s => s.code === code);
-    if (ex) ex.qty += n;
-    else scans.push({ code, qty: n, time: new Date().toLocaleTimeString('fr-FR') });
-    history.push({ code, qty: n });
+    if (ex) { ex[zone] = (ex[zone] || 0) + n; ex.qty = ex.dep + ex.cam; }
+    else scans.push({ code, qty: n, dep: zone === 'dep' ? n : 0, cam: zone === 'cam' ? n : 0, time: new Date().toLocaleTimeString('fr-FR') });
+    history.push({ code, qty: n, zone });
     save();
     render();
   }
@@ -414,7 +426,12 @@
     const h = history.pop();
     if (!h) return;
     const ex = scans.find(s => s.code === h.code);
-    if (ex) { ex.qty -= h.qty; if (ex.qty <= 0) scans.splice(scans.indexOf(ex), 1); }
+    if (ex) {
+      const z = h.zone || 'dep';
+      ex[z] = Math.max(0, ex[z] - h.qty);
+      ex.qty = ex.dep + ex.cam;
+      if (ex.qty <= 0) scans.splice(scans.indexOf(ex), 1);
+    }
     save(); render();
   }
   function removeCode(code) {
@@ -430,6 +447,17 @@
       modalResolve = resolve;
       modalOpen = true;
       $('modalCode').textContent = code;
+      $('modalZone').textContent = 'Zone : ' + (zone === 'cam' ? 'Camion' : 'Dépôt');
+      const prev = scans.find(s => s.code === norm(code));
+      const dup = $('modalDup');
+      if (prev) {
+        dup.textContent = '⚠ Déjà scanné : ' + prev.dep + ' en dépôt, ' + prev.cam + ' en camion (total ' + prev.qty + ')';
+        dup.hidden = false;
+        if (navigator.vibrate) navigator.vibrate([150, 80, 150]);
+      } else {
+        dup.textContent = '';
+        dup.hidden = true;
+      }
       const r = lookup(code);
       const ref = $('modalRef');
       if (!rows.length) { ref.textContent = ''; ref.className = ''; }
@@ -482,13 +510,22 @@
     const qty = await askQuantity(code);
     if (qty) addCode(code, qty);
   }
-  function setQty(code, v) {
+  function setQty(code, z, v) {
     const n = Math.max(0, parseInt(v, 10) || 0);
     const ex = scans.find(s => s.code === code);
     if (!ex) return;
-    if (n === 0) return removeCode(code);
-    ex.qty = n; save(); render();
+    ex[z] = n;
+    ex.qty = ex.dep + ex.cam;
+    if (ex.qty === 0) return removeCode(code);
+    save(); render();
   }
+  function setZone(z) {
+    zone = z;
+    $('zoneDep').classList.toggle('on', z === 'dep');
+    $('zoneCam').classList.toggle('on', z === 'cam');
+  }
+  $('zoneDep').addEventListener('click', () => setZone('dep'));
+  $('zoneCam').addEventListener('click', () => setZone('cam'));
 
   $('scanForm').addEventListener('submit', e => {
     e.preventDefault();
@@ -539,7 +576,7 @@
   function render() {
     const wrap = $('scanWrap');
     wrap.innerHTML = '';
-    let unmatched = 0, total = 0;
+    let unmatched = 0, total = 0, depTot = 0, camTot = 0;
     if (!scans.length) {
       const p = document.createElement('p');
       p.className = 'empty';
@@ -547,10 +584,12 @@
       wrap.appendChild(p);
     } else {
       const table = document.createElement('table');
-      table.innerHTML = '<thead><tr><th>Code</th><th>Qté</th><th>Article</th><th class="hide-sm">Heure</th><th></th></tr></thead>';
+      table.innerHTML = '<thead><tr><th>Code</th><th>Dépôt</th><th>Camion</th><th>Total</th><th>Article</th><th class="hide-sm">Heure</th><th></th></tr></thead>';
       const tb = document.createElement('tbody');
       scans.forEach(s => {
         total += s.qty;
+        depTot += s.dep || 0;
+        camTot += s.cam || 0;
         const r = lookup(s.code);
         if (rows.length && r < 0) unmatched++;
         const tr = document.createElement('tr');
@@ -558,11 +597,21 @@
         const tdCode = document.createElement('td');
         tdCode.className = 'mono'; tdCode.textContent = s.code;
 
-        const tdQty = document.createElement('td');
-        const inp = document.createElement('input');
-        inp.type = 'number'; inp.min = '0'; inp.value = String(s.qty);
-        inp.addEventListener('change', () => setQty(s.code, inp.value));
-        tdQty.appendChild(inp);
+        const tdDep = document.createElement('td');
+        const inpD = document.createElement('input');
+        inpD.type = 'number'; inpD.min = '0'; inpD.value = String(s.dep || 0);
+        inpD.addEventListener('change', () => setQty(s.code, 'dep', inpD.value));
+        tdDep.appendChild(inpD);
+
+        const tdCam = document.createElement('td');
+        const inpC = document.createElement('input');
+        inpC.type = 'number'; inpC.min = '0'; inpC.value = String(s.cam || 0);
+        inpC.addEventListener('change', () => setQty(s.code, 'cam', inpC.value));
+        tdCam.appendChild(inpC);
+
+        const tdTot = document.createElement('td');
+        tdTot.textContent = String(s.qty);
+        tdTot.style.fontWeight = '600';
 
         const tdArt = document.createElement('td');
         if (!rows.length) { tdArt.textContent = '—'; }
@@ -582,7 +631,7 @@
         del.addEventListener('click', () => removeCode(s.code));
         tdDel.appendChild(del);
 
-        tr.append(tdCode, tdQty, tdArt, tdTime, tdDel);
+        tr.append(tdCode, tdDep, tdCam, tdTot, tdArt, tdTime, tdDel);
         tb.appendChild(tr);
       });
       table.appendChild(tb);
@@ -591,11 +640,12 @@
       tw.appendChild(table);
       wrap.appendChild(tw);
     }
-    let t = scans.length + ' code(s), ' + total + ' article(s)';
+    let t = scans.length + ' code(s), ' + total + ' article(s) (dépôt ' + depTot + ', camion ' + camTot + ')';
     if (rows.length && unmatched) t += ', ' + unmatched + ' non référencé(s)';
     $('totals').textContent = '— ' + t;
     $('undoBtn').disabled = !history.length;
     $('exportBtn').disabled = !scans.length || !rows.length || lookupOnly;
+    $('stripBtn').disabled = !rows.length || lookupOnly || fileType !== 'csv';
     $('status').textContent = rows.length ? 'Fichier : ' + fileBase : 'Aucun fichier chargé';
   }
 
@@ -628,8 +678,8 @@
       wbOrig.SheetNames.forEach(n => {
         XLSX.utils.book_append_sheet(out, n === sheetName ? XLSX.utils.aoa_to_sheet(work) : wbOrig.Sheets[n], n);
       });
-      const sc = [['Code', 'Quantité', 'Heure', 'Ligne']];
-      scans.forEach(s => { const r = lookup(s.code); sc.push([s.code, s.qty, s.time, r >= 0 ? r + 1 : 'Non référencé']); });
+      const sc = [['Code', 'Dépôt', 'Camion', 'Total', 'Heure', 'Ligne']];
+      scans.forEach(s => { const r = lookup(s.code); sc.push([s.code, s.dep || 0, s.cam || 0, s.qty, s.time, r >= 0 ? r + 1 : 'Non référencé']); });
       XLSX.utils.book_append_sheet(out, XLSX.utils.aoa_to_sheet(sc), 'Scans');
       const data = XLSX.write(out, { bookType: 'xlsx', type: 'array' });
       download(new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
@@ -653,6 +703,23 @@
     download(new Blob([bytes], { type: 'text/csv' }), fileBase + '_inventaire_' + stamp + '.csv');
   }
   $('exportBtn').addEventListener('click', exportFile);
+
+  // Crée articles.csv pour le site : mêmes lignes, colonnes D et E (prix) vidées, colonnes conservées
+  function exportNoPrices() {
+    if (lookupOnly || fileType !== 'csv' || !rows.length) {
+      flash("Importez d'abord le fichier complet (avec prix) dans la section 1.");
+      return;
+    }
+    const work = rows.map(r => {
+      const c = r.slice();
+      if (c.length > 4) { c[3] = ''; c[4] = ''; }
+      return c;
+    });
+    const text = work.map(r => r.join(';')).join(eol) + (trailing ? eol : '');
+    download(new Blob([new TextEncoder().encode(text)], { type: 'text/csv' }), 'articles.csv');
+    flash('articles.csv créé (prix retirés). Ajoutez-le à côté de inventaire-ebp.html sur GitHub.');
+  }
+  $('stripBtn').addEventListener('click', exportNoPrices);
 
   // ---------- mémorisation du fichier CSV sur l'appareil ----------
   function persistFile() {
