@@ -1,0 +1,15 @@
+{
+  "name": "Inventaire EBP",
+  "short_name": "Inventaire",
+  "description": "Inventaire par codes-barres, mise à jour du fichier d'articles EBP",
+  "start_url": "./inventaire-ebp.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f5f6f8",
+  "theme_color": "#1d2330",
+  "lang": "fr",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

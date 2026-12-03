@@ -1,0 +1,655 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Inventaire EBP – codes-barres</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#1d2330">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Inventaire">
+<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+  [hidden] { display:none !important; }
+  :root { --bg:#f5f6f8; --card:#fff; --ink:#1d2330; --muted:#6b7280; --accent:#2563eb; --bad:#b91c1c; --ok:#15803d; --line:#e5e7eb; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--ink); }
+  header { background:var(--ink); color:#fff; padding:14px 18px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
+  h1 { font-size:18px; margin:0; }
+  h2 { font-size:15px; margin:0 0 10px; }
+  main { max-width:900px; margin:16px auto; padding:0 12px 40px; display:grid; gap:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px; }
+  label.field { display:flex; flex-direction:column; font-size:13px; color:var(--muted); gap:4px; min-width:180px; }
+  select, input[type=number] { padding:7px 8px; border:1px solid #cbd5e1; border-radius:6px; font-size:14px; background:#fff; color:var(--ink); }
+  input[type=number] { width:80px; }
+  input.big { flex:1; min-width:200px; padding:12px; font-size:18px; border:2px solid var(--accent); border-radius:8px; font-family:ui-monospace, Menlo, Consolas, monospace; }
+  button, .btn { padding:9px 14px; border:0; border-radius:8px; background:var(--accent); color:#fff; font-size:14px; cursor:pointer; display:inline-block; }
+  button.ghost, .btn.ghost { background:#e5e7eb; color:var(--ink); }
+  button.danger { background:#fee2e2; color:var(--bad); }
+  button.stop { background:#9ca3af; }
+  button:disabled { opacity:.5; cursor:default; }
+  .hint { font-size:13px; color:var(--muted); margin:10px 0 0; }
+  .info { font-size:13px; color:var(--muted); margin:8px 0 0; }
+  #videoWrap { position:relative; background:#000; border-radius:8px; overflow:hidden; margin-top:10px; }
+  #video { width:100%; max-height:60vh; object-fit:cover; display:block; }
+  #aim { position:absolute; left:12%; right:12%; top:42%; height:16%; border:2px solid #22c55e; border-radius:8px; pointer-events:none; box-shadow:0 0 0 9999px rgba(0,0,0,.25); }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th, td { text-align:left; padding:8px 6px; border-bottom:1px solid var(--line); }
+  th { font-size:12px; color:var(--muted); font-weight:600; }
+  td.mono { font-family:ui-monospace, Menlo, Consolas, monospace; }
+  td input[type=number] { width:70px; }
+  .bad { color:var(--bad); font-weight:600; }
+  .ok { color:var(--ok); }
+  #msg { font-size:14px; margin:10px 0 0; min-height:1em; }
+  #totals { font-size:14px; color:var(--muted); font-weight:normal; margin-left:6px; }
+  .empty { color:var(--muted); font-size:14px; padding:12px 0; }
+  #lastScan { font-size:16px; font-family:ui-monospace, Menlo, Consolas, monospace; color:var(--ok); min-height:1.4em; margin-top:8px; }
+  .overlay { position:fixed; inset:0; background:rgba(0,0,0,.45); display:flex; align-items:center; justify-content:center; z-index:50; padding:12px; }
+  .dialog { background:#fff; border-radius:12px; padding:18px; width:100%; max-width:360px; box-shadow:0 10px 30px rgba(0,0,0,.3); }
+  .dialog .code { font-family:ui-monospace, Menlo, Consolas, monospace; font-size:18px; word-break:break-all; margin:6px 0 12px; }
+  #modalQty { width:140px; font-size:22px; padding:8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Inventaire EBP – codes-barres</h1>
+  <button id="installBtn" class="ghost" hidden>Installer l'app</button>
+  <span id="status" style="font-size:13px;opacity:.85"></span>
+</header>
+
+<main>
+  <section class="card">
+    <h2>1. Fichier EBP</h2>
+    <p class="info" style="margin-top:0">Chargez l'export CSV des articles (ou un fichier Excel). Les quantités comptées sont écrites dans la colonne choisie ; les autres colonnes ne changent pas. Par défaut : H = code-barres, J = quantité.</p>
+    <input type="file" id="fileIn" accept=".csv,.xlsx,.xls">
+    <div id="excelOpts" class="row" hidden>
+      <label class="field" id="sheetRow" hidden>Feuille
+        <select id="sheetSel"></select>
+      </label>
+      <label class="field" style="flex-direction:row;align-items:center;min-width:0;gap:6px">
+        <input type="checkbox" id="hdrChk"> La 1re ligne est un en-tête
+      </label>
+      <label class="field">Colonne code-barres
+        <select id="codeSel"></select>
+      </label>
+      <label class="field">Colonne quantité
+        <select id="qtySel"></select>
+      </label>
+    </div>
+    <p class="info" id="excelInfo"></p>
+  </section>
+
+  <section class="card">
+    <h2>2. Scanner</h2>
+    <div class="row" style="margin-top:0">
+      <button id="camBtn">Activer la caméra</button>
+      <button id="camStopBtn" class="stop" hidden>Arrêter la caméra</button>
+      <label class="btn ghost">Photo d'un code-barres
+        <input type="file" id="photoIn" accept="image/*" capture="environment" hidden>
+      </label>
+    </div>
+    <div id="videoWrap" hidden>
+      <video id="video" playsinline muted></video>
+      <div id="aim"></div>
+    </div>
+    <div id="lastScan"></div>
+
+    <form id="scanForm" class="row">
+      <input id="codeInput" class="big" placeholder="Scanner USB/Bluetooth, ou taper le code puis Entrée" autocomplete="off">
+      <button type="submit">Ajouter</button>
+    </form>
+    <p class="hint">La caméra demande l'autorisation la première fois. Elle ne fonctionne que sur une page en HTTPS (ou en local sur le même appareil).</p>
+  </section>
+
+  <section class="card">
+    <h2>3. Codes scannés <span id="totals"></span></h2>
+    <div id="scanWrap"></div>
+    <p id="msg"></p>
+    <div class="row">
+      <button id="undoBtn" class="ghost">Annuler le dernier scan</button>
+      <button id="clearBtn" class="danger">Tout effacer</button>
+      <button id="exportBtn">Télécharger le fichier mis à jour</button>
+    </div>
+  </section>
+</main>
+
+<div id="modal" class="overlay" hidden>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <h2 id="modalTitle">Quantité pour ce code</h2>
+    <p class="code" id="modalCode"></p>
+    <div class="row" style="margin-top:0">
+      <label class="field" style="min-width:0">Quantité
+        <div class="row" style="margin-top:0">
+          <button id="modalMinus" class="ghost" type="button">−</button>
+          <input type="number" id="modalQty" min="1" value="1" inputmode="numeric">
+          <button id="modalPlus" class="ghost" type="button">+</button>
+        </div>
+      </label>
+    </div>
+    <div class="row" style="justify-content:flex-end;margin-top:16px">
+      <button id="modalCancel" class="ghost">Annuler</button>
+      <button id="modalOk">Valider</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const $ = id => document.getElementById(id);
+  const STORE = 'inv-ebp-v1';
+
+  let fileType = null;       // 'csv' | 'xlsx'
+  let fileBase = 'export';
+  let wbOrig = null, sheetName = null;
+  let rows = [];             // lignes du fichier (tableau de tableaux de texte)
+  let encoding = 'utf-8', bom = false, eol = '\n', trailing = false;
+  let index = new Map();
+  let scans = [], history = [];
+
+  // ---------- caméra ----------
+  let stream = null, camLoopId = null, detector = null, zxingReader = null;
+  let lastCode = '', lastCodeTime = 0;
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const hasNativeDetector = () => 'BarcodeDetector' in window;
+
+  async function startCamera() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      flash('Caméra non disponible : ouvrez la page en HTTPS dans un navigateur récent.');
+      return;
+    }
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false
+      });
+    } catch (err) {
+      flash('Accès à la caméra refusé ou impossible : ' + (err.message || err.name));
+      return;
+    }
+    const v = $('video');
+    v.srcObject = stream;
+    await v.play().catch(() => {});
+    $('videoWrap').hidden = false;
+    $('camBtn').hidden = true;
+    $('camStopBtn').hidden = false;
+    if (hasNativeDetector()) {
+      try {
+        detector = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf', 'qr_code', 'data_matrix'] });
+      } catch (e) { detector = null; }
+    }
+    if (!detector && window.ZXing && !zxingReader) zxingReader = new ZXing.MultiFormatReader();
+    if (!detector && !zxingReader) flash('Lecture automatique indisponible sur ce navigateur. Utilisez la photo ou la saisie.');
+    else flash('Caméra active : présentez le code-barres dans le cadre vert.');
+    camLoop();
+  }
+
+  function stopCamera() {
+    if (camLoopId) clearTimeout(camLoopId);
+    camLoopId = null;
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    stream = null;
+    $('video').srcObject = null;
+    $('videoWrap').hidden = true;
+    $('camBtn').hidden = false;
+    $('camStopBtn').hidden = true;
+  }
+
+  async function readFrame() {
+    const v = $('video');
+    if (!v.videoWidth) return null;
+    if (detector) {
+      const found = await detector.detect(v).catch(() => []);
+      return found.length ? found[0].rawValue : null;
+    }
+    if (zxingReader) {
+      canvas.width = v.videoWidth; canvas.height = v.videoHeight;
+      ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+      try {
+        const src = new ZXing.HTMLCanvasElementLuminanceSource(canvas);
+        const bmp = new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(src));
+        return zxingReader.decode(bmp).getText();
+      } catch (e) { return null; }
+    }
+    return null;
+  }
+
+  // Boucle de lecture : elle s'arrête dès qu'un code est lu, et reprend après la fenêtre de quantité.
+  async function camLoop() {
+    if (!stream || modalOpen) return;
+    const code = await readFrame();
+    if (!stream || modalOpen) return;
+    if (code) {
+      const now = Date.now();
+      if (code === lastCode && now - lastCodeTime < 4000) {
+        lastCodeTime = now; // même code encore devant la caméra : on ignore
+      } else {
+        lastCode = code;
+        lastCodeTime = now;
+        if (navigator.vibrate) navigator.vibrate(60);
+        $('lastScan').textContent = '✔ ' + code;
+        scanCode(code); // ouvre la fenêtre de quantité ; la boucle reprendra ensuite
+        return;
+      }
+    }
+    camLoopId = setTimeout(camLoop, 150);
+  }
+
+  $('camBtn').addEventListener('click', startCamera);
+  $('camStopBtn').addEventListener('click', stopCamera);
+  window.addEventListener('pagehide', stopCamera);
+
+  // ---------- utilitaires ----------
+  function norm(v) {
+    if (v === undefined || v === null) return '';
+    let s = String(v).trim();
+    if (/^\d+\.0+$/.test(s)) s = s.split('.')[0];
+    return s;
+  }
+  function alt(s) { return /^\d+$/.test(s) ? s.replace(/^0+/, '') : s; }
+  function colLetter(i) {
+    let n = i + 1, s = '';
+    while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); }
+    return s;
+  }
+  function flash(t) { $('msg').textContent = t; }
+  function save() { try { localStorage.setItem(STORE, JSON.stringify({ scans, history })); } catch (e) {} }
+  function load() {
+    try {
+      const d = JSON.parse(localStorage.getItem(STORE) || 'null');
+      if (d) {
+        scans = d.scans || [];
+        history = (d.history || []).map(h => typeof h === 'string' ? { code: h, qty: 1 } : h);
+      }
+    } catch (e) {}
+  }
+  const dataStart = () => ($('hdrChk').checked ? 1 : 0);
+
+  // ---------- chargement du fichier ----------
+  function loadCsv(buf) {
+    let text, enc = 'utf-8';
+    try {
+      text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(buf);
+    } catch (e) {
+      text = new TextDecoder('windows-1252').decode(buf);
+      enc = 'windows-1252';
+    }
+    encoding = enc;
+    bom = text.charCodeAt(0) === 0xFEFF;
+    if (bom) text = text.slice(1);
+    eol = text.indexOf('\r\n') >= 0 ? '\r\n' : '\n';
+    trailing = /\n$/.test(text);
+    const lines = text.split(/\r?\n/);
+    if (trailing) lines.pop();
+    rows = lines.map(l => l.split(';'));
+    fileType = 'csv';
+    wbOrig = null;
+    $('sheetRow').hidden = true;
+    $('hdrChk').checked = false;
+  }
+
+  function loadSheet(name) {
+    sheetName = name;
+    rows = XLSX.utils.sheet_to_json(wbOrig.Sheets[name], { header: 1, defval: '', raw: true });
+    if (!rows.length) rows = [[]];
+  }
+
+  function fillSelects(keep) {
+    const h = rows[0] || [];
+    const hdr = $('hdrChk').checked;
+    const maxC = Math.max(0, ...rows.slice(0, 50).map(r => r.length));
+    const cSel = $('codeSel'), qSel = $('qtySel');
+    const cv = cSel.value, qv = qSel.value;
+    cSel.innerHTML = ''; qSel.innerHTML = '';
+    for (let i = 0; i < maxC; i++) {
+      const name = hdr && norm(h[i]) ? ' – ' + norm(h[i]) : '';
+      const lbl = colLetter(i) + name;
+      cSel.appendChild(new Option(lbl, String(i)));
+      qSel.appendChild(new Option(lbl, String(i)));
+    }
+    if (keep && cv !== '') { cSel.value = cv; qSel.value = qv; }
+    else {
+      cSel.value = String(Math.min(7, Math.max(maxC - 1, 0)));  // H
+      qSel.value = String(Math.min(9, Math.max(maxC - 1, 0)));  // J
+    }
+  }
+
+  function buildIndex() {
+    index = new Map();
+    if (!rows.length) return;
+    const c = +$('codeSel').value;
+    for (let r = dataStart(); r < rows.length; r++) {
+      const k = norm((rows[r] || [])[c]);
+      if (!k) continue;
+      if (!index.has(k)) index.set(k, r);
+      const a = alt(k);
+      if (!index.has('#' + a)) index.set('#' + a, r);
+    }
+  }
+
+  function lookup(code) {
+    if (!rows.length) return -1;
+    const s = norm(code);
+    if (index.has(s)) return index.get(s);
+    const a = alt(s);
+    if (index.has('#' + a)) return index.get('#' + a);
+    return -1;
+  }
+
+  function info() {
+    const n = Math.max(rows.length - dataStart(), 0);
+    $('excelInfo').textContent = `${n} ligne(s) d'articles, ${index.size} code(s) indexé(s).`;
+  }
+
+  $('fileIn').addEventListener('change', async e => {
+    const f = e.target.files[0];
+    if (!f) return;
+    try {
+      const buf = await f.arrayBuffer();
+      fileBase = f.name.replace(/\.[^.]+$/, '');
+      if (/\.csv$/i.test(f.name)) {
+        loadCsv(buf);
+      } else {
+        wbOrig = XLSX.read(buf, { type: 'array' });
+        fileType = 'xlsx';
+        const sel = $('sheetSel');
+        sel.innerHTML = '';
+        wbOrig.SheetNames.forEach(n => sel.appendChild(new Option(n, n)));
+        $('sheetRow').hidden = false;
+        $('hdrChk').checked = true;
+        loadSheet(wbOrig.SheetNames[0]);
+      }
+      $('excelOpts').hidden = false;
+      fillSelects(false);
+      buildIndex();
+      info();
+      render();
+      flash('Fichier chargé. Les codes scannés seront rapprochés de la colonne code-barres.');
+    } catch (err) {
+      flash('Lecture impossible : ' + (err.message || err));
+    }
+  });
+  $('sheetSel').addEventListener('change', e => {
+    loadSheet(e.target.value);
+    fillSelects(false); buildIndex(); info(); render();
+  });
+  $('hdrChk').addEventListener('change', () => { fillSelects(true); buildIndex(); info(); render(); });
+  $('codeSel').addEventListener('change', () => { buildIndex(); info(); render(); });
+
+  // ---------- scans ----------
+  function addCode(raw, qty) {
+    const code = norm(raw);
+    const n = qty || 1;
+    if (!code) return;
+    const ex = scans.find(s => s.code === code);
+    if (ex) ex.qty += n;
+    else scans.push({ code, qty: n, time: new Date().toLocaleTimeString('fr-FR') });
+    history.push({ code, qty: n });
+    save();
+    render();
+  }
+  function undo() {
+    const h = history.pop();
+    if (!h) return;
+    const ex = scans.find(s => s.code === h.code);
+    if (ex) { ex.qty -= h.qty; if (ex.qty <= 0) scans.splice(scans.indexOf(ex), 1); }
+    save(); render();
+  }
+  function removeCode(code) {
+    scans = scans.filter(s => s.code !== code);
+    history = history.filter(h => h.code !== code);
+    save(); render();
+  }
+
+  // ---------- fenêtre de quantité ----------
+  let modalOpen = false, modalResolve = null;
+  function askQuantity(code) {
+    return new Promise(resolve => {
+      modalResolve = resolve;
+      modalOpen = true;
+      $('modalCode').textContent = code;
+      const inp = $('modalQty');
+      inp.value = '1';
+      $('modal').hidden = false;
+      // Pas de focus automatique sur téléphone : sinon le clavier numérique s'ouvre à chaque scan
+      if (hasFineFocus()) setTimeout(() => { inp.focus(); inp.select(); }, 0);
+    });
+  }
+  const hasFineFocus = () => window.matchMedia && window.matchMedia('(pointer: fine)').matches;
+  function focusScanInput() { if (hasFineFocus()) $('codeInput').focus(); }
+  $('modalMinus').addEventListener('click', () => {
+    const inp = $('modalQty');
+    inp.value = String(Math.max(1, (parseInt(inp.value, 10) || 1) - 1));
+  });
+  $('modalPlus').addEventListener('click', () => {
+    const inp = $('modalQty');
+    inp.value = String((parseInt(inp.value, 10) || 0) + 1);
+  });
+  function closeModal(qty) {
+    if (!modalResolve) return;
+    const resolve = modalResolve;
+    modalResolve = null;
+    modalOpen = false;
+    $('modal').hidden = true;
+    lastCodeTime = Date.now();
+    resolve(qty);
+    if (stream) camLoop(); else focusScanInput();
+  }
+  $('modalOk').addEventListener('click', () => {
+    const n = parseInt($('modalQty').value, 10);
+    closeModal(n > 0 ? n : null);
+  });
+  $('modalCancel').addEventListener('click', () => closeModal(null));
+  $('modalQty').addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); $('modalOk').click(); }
+    if (e.key === 'Escape') closeModal(null);
+  });
+
+  // Un code lu (caméra, douchette ou saisie) : une seule fenêtre à la fois
+  async function scanCode(raw) {
+    const code = norm(raw);
+    if (!code) return;
+    const qty = await askQuantity(code);
+    if (qty) addCode(code, qty);
+  }
+  function setQty(code, v) {
+    const n = Math.max(0, parseInt(v, 10) || 0);
+    const ex = scans.find(s => s.code === code);
+    if (!ex) return;
+    if (n === 0) return removeCode(code);
+    ex.qty = n; save(); render();
+  }
+
+  $('scanForm').addEventListener('submit', e => {
+    e.preventDefault();
+    const inp = $('codeInput');
+    const v = inp.value;
+    inp.value = '';
+    scanCode(v);
+  });
+  $('undoBtn').addEventListener('click', undo);
+  $('clearBtn').addEventListener('click', () => {
+    if (!scans.length) return;
+    if (!window.confirm('Effacer toute la liste des scans ?')) return;
+    scans = []; history = []; save(); render(); flash('Liste effacée.');
+  });
+
+  $('photoIn').addEventListener('change', async e => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    try {
+      let codes = [];
+      if (hasNativeDetector()) {
+        const bmp = await createImageBitmap(f);
+        const det = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'itf', 'qr_code', 'data_matrix'] });
+        codes = (await det.detect(bmp)).map(r => r.rawValue);
+      } else if (window.ZXing) {
+        const img = new Image();
+        const url = URL.createObjectURL(f);
+        img.src = url;
+        await img.decode();
+        canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
+        ctx.drawImage(img, 0, 0);
+        URL.revokeObjectURL(url);
+        try {
+          const src = new ZXing.HTMLCanvasElementLuminanceSource(canvas);
+          const bmp = new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(src));
+          codes = [new ZXing.MultiFormatReader().decode(bmp).getText()];
+        } catch (err) { codes = []; }
+      }
+      if (!codes.length) { flash('Aucun code détecté sur la photo.'); return; }
+      for (const c of codes) await scanCode(c); // une fenêtre de quantité par code
+    } catch (err) {
+      flash('Erreur de décodage : ' + (err.message || err));
+    }
+  });
+
+  // ---------- affichage ----------
+  function render() {
+    const wrap = $('scanWrap');
+    wrap.innerHTML = '';
+    let unmatched = 0, total = 0;
+    if (!scans.length) {
+      const p = document.createElement('p');
+      p.className = 'empty';
+      p.textContent = 'Aucun code scanné pour le moment.';
+      wrap.appendChild(p);
+    } else {
+      const table = document.createElement('table');
+      table.innerHTML = '<thead><tr><th>Code</th><th>Qté</th><th>Article</th><th>Heure</th><th></th></tr></thead>';
+      const tb = document.createElement('tbody');
+      scans.forEach(s => {
+        total += s.qty;
+        const r = lookup(s.code);
+        if (rows.length && r < 0) unmatched++;
+        const tr = document.createElement('tr');
+
+        const tdCode = document.createElement('td');
+        tdCode.className = 'mono'; tdCode.textContent = s.code;
+
+        const tdQty = document.createElement('td');
+        const inp = document.createElement('input');
+        inp.type = 'number'; inp.min = '0'; inp.value = String(s.qty);
+        inp.addEventListener('change', () => setQty(s.code, inp.value));
+        tdQty.appendChild(inp);
+
+        const tdArt = document.createElement('td');
+        if (!rows.length) { tdArt.textContent = '—'; }
+        else if (r >= 0) {
+          const row = rows[r] || [];
+          tdArt.textContent = norm(row[0]) + ' – ' + norm(row[1]);
+          tdArt.className = 'ok';
+        } else { tdArt.textContent = 'Non référencé'; tdArt.className = 'bad'; }
+
+        const tdTime = document.createElement('td');
+        tdTime.textContent = s.time;
+
+        const tdDel = document.createElement('td');
+        const del = document.createElement('button');
+        del.className = 'danger'; del.textContent = 'Supprimer';
+        del.addEventListener('click', () => removeCode(s.code));
+        tdDel.appendChild(del);
+
+        tr.append(tdCode, tdQty, tdArt, tdTime, tdDel);
+        tb.appendChild(tr);
+      });
+      table.appendChild(tb);
+      wrap.appendChild(table);
+    }
+    let t = scans.length + ' code(s), ' + total + ' article(s)';
+    if (rows.length && unmatched) t += ', ' + unmatched + ' non référencé(s)';
+    $('totals').textContent = '— ' + t;
+    $('undoBtn').disabled = !history.length;
+    $('exportBtn').disabled = !scans.length || !rows.length;
+    $('status').textContent = rows.length ? 'Fichier : ' + fileBase : 'Aucun fichier chargé';
+  }
+
+  // ---------- export ----------
+  function download(blob, name) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    flash('Fichier téléchargé : ' + name + '. Les codes non référencés ne sont pas ajoutés au fichier.');
+  }
+
+  function exportFile() {
+    if (!scans.length || !rows.length) { flash('Aucun scan à exporter.'); return; }
+    const q = +$('qtySel').value;
+    const work = rows.map(r => r.slice());
+    scans.forEach(s => {
+      const r = lookup(s.code);
+      if (r < 0) return;
+      while (work[r].length <= q) work[r].push('');
+      work[r][q] = fileType === 'xlsx' ? s.qty : String(s.qty);
+    });
+    const stamp = new Date().toISOString().slice(0, 10);
+
+    if (fileType === 'xlsx') {
+      const out = XLSX.utils.book_new();
+      wbOrig.SheetNames.forEach(n => {
+        XLSX.utils.book_append_sheet(out, n === sheetName ? XLSX.utils.aoa_to_sheet(work) : wbOrig.Sheets[n], n);
+      });
+      const sc = [['Code', 'Quantité', 'Heure', 'Ligne']];
+      scans.forEach(s => { const r = lookup(s.code); sc.push([s.code, s.qty, s.time, r >= 0 ? r + 1 : 'Non référencé']); });
+      XLSX.utils.book_append_sheet(out, XLSX.utils.aoa_to_sheet(sc), 'Scans');
+      const data = XLSX.write(out, { bookType: 'xlsx', type: 'array' });
+      download(new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+               fileBase + '_inventaire_' + stamp + '.xlsx');
+      return;
+    }
+
+    // CSV : mêmes lignes, même séparateur, même encodage que le fichier d'origine
+    let text = work.map(r => r.join(';')).join(eol) + (trailing ? eol : '');
+    if (bom) text = '﻿' + text;
+    let bytes;
+    if (encoding === 'utf-8') {
+      bytes = new TextEncoder().encode(text);
+    } else {
+      bytes = new Uint8Array(text.length);
+      for (let i = 0; i < text.length; i++) {
+        const c = text.charCodeAt(i);
+        bytes[i] = c < 256 ? c : 63; // « ? » pour les caractères hors windows-1252
+      }
+    }
+    download(new Blob([bytes], { type: 'text/csv' }), fileBase + '_inventaire_' + stamp + '.csv');
+  }
+  $('exportBtn').addEventListener('click', exportFile);
+
+  // ---------- démarrage ----------
+  load();
+  render();
+  focusScanInput();
+})();
+</script>
+<script>
+  // Application installable (PWA) : fonctionne hors ligne une fois ouverte, et se lance en plein écran
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js').catch(() => {});
+  }
+  let deferredInstall = null;
+  window.addEventListener('beforeinstallprompt', e => {
+    e.preventDefault();
+    deferredInstall = e;
+    document.getElementById('installBtn').hidden = false;
+  });
+  document.getElementById('installBtn').addEventListener('click', async () => {
+    if (!deferredInstall) return;
+    deferredInstall.prompt();
+    await deferredInstall.userChoice;
+    deferredInstall = null;
+    document.getElementById('installBtn').hidden = true;
+  });
+  window.addEventListener('appinstalled', () => {
+    document.getElementById('installBtn').hidden = true;
+  });
+</script>
+</body>
+</html>
