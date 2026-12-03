@@ -47,6 +47,19 @@
   #msg { font-size:14px; margin:10px 0 0; min-height:1em; }
   #totals { font-size:14px; color:var(--muted); font-weight:normal; margin-left:6px; }
   .empty { color:var(--muted); font-size:14px; padding:12px 0; }
+  main { grid-template-columns:minmax(0,1fr); }
+  .tablewrap { width:100%; overflow-x:auto; -webkit-overflow-scrolling:touch; }
+  td { word-break:break-word; }
+  select { max-width:100%; }
+  @media (max-width:600px) {
+    input.big { min-width:0; width:100%; flex-basis:100%; }
+    label.field { min-width:0; width:100%; }
+    .hide-sm { display:none; }
+    th, td { padding:6px 4px; font-size:13px; }
+    td input[type=number] { width:56px; }
+    button { padding:9px 10px; }
+    .card { padding:12px; }
+  }
   #lastScan { font-size:16px; font-family:ui-monospace, Menlo, Consolas, monospace; color:var(--ok); min-height:1.4em; margin-top:8px; }
   .overlay { position:fixed; inset:0; background:rgba(0,0,0,.45); display:flex; align-items:center; justify-content:center; z-index:50; padding:12px; }
   .dialog { background:#fff; border-radius:12px; padding:18px; width:100%; max-width:360px; box-shadow:0 10px 30px rgba(0,0,0,.3); }
@@ -530,7 +543,7 @@
       wrap.appendChild(p);
     } else {
       const table = document.createElement('table');
-      table.innerHTML = '<thead><tr><th>Code</th><th>Qté</th><th>Article</th><th>Heure</th><th></th></tr></thead>';
+      table.innerHTML = '<thead><tr><th>Code</th><th>Qté</th><th>Article</th><th class="hide-sm">Heure</th><th></th></tr></thead>';
       const tb = document.createElement('tbody');
       scans.forEach(s => {
         total += s.qty;
@@ -556,6 +569,7 @@
         } else { tdArt.textContent = 'Non référencé'; tdArt.className = 'bad'; }
 
         const tdTime = document.createElement('td');
+        tdTime.className = 'hide-sm';
         tdTime.textContent = s.time;
 
         const tdDel = document.createElement('td');
@@ -568,7 +582,10 @@
         tb.appendChild(tr);
       });
       table.appendChild(tb);
-      wrap.appendChild(table);
+      const tw = document.createElement('div');
+      tw.className = 'tablewrap';
+      tw.appendChild(table);
+      wrap.appendChild(tw);
     }
     let t = scans.length + ' code(s), ' + total + ' article(s)';
     if (rows.length && unmatched) t += ', ' + unmatched + ' non référencé(s)';
